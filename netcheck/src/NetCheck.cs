@@ -428,6 +428,7 @@ namespace PhoenixNetCheck
             {
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                ZapretUpdates.Root,
                 AppDomain.CurrentDomain.BaseDirectory,
                 Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\')) ?? "",
                 @"C:\", @"D:\"
@@ -609,6 +610,125 @@ namespace PhoenixNetCheck
     }
 
     // ------------------------------------------------------------------ Arma / брандмауэр
+    static class VoiceCheck
+    {
+        static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TS3Client");
+        static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        static string Package() {
+            string exe = Arma.FindExe();
+            return exe == null ? null : Path.Combine(Path.GetDirectoryName(exe), @"!Workshop\@Task Force Arrowhead Radio (BETA!!!)\teamspeak\task_force_radio.ts3_plugin");
+        }
+        static bool SamePlugin(string dll, string package) {
+            using (var file = File.OpenRead(package))
+            using (var zip = new System.IO.Compression.ZipArchive(file))
+            using (var sha = System.Security.Cryptography.SHA256.Create()) {
+                var entry = zip.GetEntry("plugins/" + Path.GetFileName(dll));
+                if (entry == null) throw new InvalidDataException();
+                using (var installed = File.OpenRead(dll))
+                using (var source = entry.Open()) return sha.ComputeHash(installed).SequenceEqual(sha.ComputeHash(source));
+            }
+        }
+        static string Field(string line, string name) {
+            string token = line.Split(' ').FirstOrDefault(t => t.StartsWith(name + "=", StringComparison.Ordinal));
+            return token == null ? "" : token.Substring(name.Length+1);
+        }
+        sealed class QueryRejected : IOException {}
+        static string Query(StreamReader input, StreamWriter output, string cmd) {
+            output.WriteLine(cmd);
+            string result = "";
+            for (int i=0; i<24; i++) {
+                string line=input.ReadLine();
+                if (line == null || line.Length>8192) break;
+                if (line.StartsWith("error ")) {
+                    if (Field(line,"id")!="0") throw new QueryRejected();
+                    return result;
+                }
+                if (line.StartsWith("ip=") || line.StartsWith("clid=") || line.StartsWith("cid=")) result=line;
+            }
+            throw new IOException();
+        }
+        static bool Farabad() {
+            foreach (var proc in Process.GetProcessesByName("arma3_x64")) using (proc) {
+                var dir = new DirectoryInfo(Path.Combine(Local,"Arma 3"));
+                if (!dir.Exists) return false;
+                var rpt = dir.GetFiles("*.rpt").Where(f=>f.CreationTimeUtc >= proc.StartTime.ToUniversalTime().AddSeconds(-15))
+                    .OrderByDescending(f=>f.LastWriteTimeUtc).FirstOrDefault();
+                if (rpt==null) return false;
+                string world="", target="";
+                using (var file=new FileStream(rpt.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                using (var reader=new StreamReader(file)) {
+                    string line;
+                    while ((line=reader.ReadLine())!=null) {
+                        int at=line.IndexOf("Mission world: ");
+                        if (at>=0) world=line.Substring(at+15).Trim();
+                        if(line.Contains("[PHXT] connectToServer ")) target=line;
+                    }
+                }
+                return world.Equals("Farabad",StringComparison.OrdinalIgnoreCase) && target.Contains(Net.ServerIp+":2302 ");
+            }
+            return false;
+        }
+        public static CheckResult Run(bool main, bool proxy) {
+            var r=new CheckResult {Id="tfar-channel",Name="TFAR — перевод в канал",Status=St.Warn};
+            try {
+                string pkg=Package();
+                var clients=Process.GetProcessesByName("ts3client_win64").Concat(Process.GetProcessesByName("ts3client_win32")).ToArray();
+                var client=clients.FirstOrDefault();
+                string arch=client!=null && client.ProcessName.EndsWith("32") ? "32" : client==null && !Environment.Is64BitOperatingSystem ? "32" : "64";
+                string dll="TFAR_win"+arch+".dll";
+                string path=Path.Combine(Root,"plugins",dll);
+                bool loaded=false;
+                if (client!=null) {
+                    var mod=client.Modules.Cast<ProcessModule>().FirstOrDefault(m=>m.ModuleName.Equals(dll,StringComparison.OrdinalIgnoreCase));
+                    if(mod!=null) {path=mod.FileName;loaded=true;}
+                }
+                if (!File.Exists(path) || (File.Exists(pkg) && !SamePlugin(path,pkg))) {
+                    r.Detail=File.Exists(path) ? "Версия DLL TFAR отличается от пакета мода." : "DLL плагина TFAR не найдена в профиле TeamSpeak 3.";
+                    if(File.Exists(pkg)) {r.Detail+=" Закройте TS3 и подтвердите установку официального пакета.";r.FixName="Открыть установщик TFAR";r.Fix=()=>Process.Start(new ProcessStartInfo(pkg){UseShellExecute=true});}
+                    return r;
+                }
+                string endpoint=main ? Net.TsMainIp+":"+Net.TsMainPort : Net.TsProxyIp+":"+Net.TsProxyPort;
+                Action<string> connect=channel=>{
+                    if(!main && !proxy)return;
+                    r.FixName=channel==""?"Открыть Phoenix в TS3":"Открыть канал "+channel;
+                    r.Fix=()=>Process.Start(new ProcessStartInfo("ts3server://"+endpoint.Split(':')[0]+"?port="+endpoint.Split(':')[1]+(channel==""?"":"&channel="+Uri.EscapeDataString(channel))){UseShellExecute=true});
+                };
+                if(client==null) {r.Detail="TeamSpeak 3 закрыт. Переход возможен после подключения к Phoenix.";connect("");return r;}
+                if(!loaded) {r.Detail="TeamSpeak 3 запущен, DLL установлена, но плагин не загружен. Включите Task Force Arrowhead Radio в настройках плагинов TS3.";return r;}
+                using(var tcp=new TcpClient()) {
+                    tcp.ReceiveTimeout=1500;tcp.SendTimeout=1500;tcp.Connect(IPAddress.Loopback,25639);
+                    // Only authenticate after verifying that TS3 owns the accepted loopback connection.
+                    string peer=tcp.Client.LocalEndPoint.ToString();
+                    string table=Net.Run(Path.Combine(Environment.SystemDirectory,"netstat.exe"),"-ano -p tcp",4000);
+                    if(!table.Split('\n').Any(line=>{
+                        var f=line.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
+                        return f.Length==5 && f[1]=="127.0.0.1:25639" && f[2]==peer && f[4]==client.Id.ToString();
+                    }))throw new IOException();
+                    var key=File.ReadLines(Path.Combine(Root,"clientquery.ini")).FirstOrDefault(l=>l.StartsWith("api_key=",StringComparison.OrdinalIgnoreCase));
+                    if(key==null)throw new IOException();
+                    key=key.Substring(8).Trim();
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(key,@"^[A-Za-z0-9-]{8,128}$"))throw new IOException();
+                    using(var input=new StreamReader(tcp.GetStream()))
+                    using(var output=new StreamWriter(tcp.GetStream(),new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"}) {
+                        Query(input,output,"auth apikey="+key);
+                        string srv;
+                        try {srv=Query(input,output,"serverconnectinfo");} catch(QueryRejected) {r.Detail="TS3 не сообщил адрес активного подключения. Выберите вкладку Phoenix или откройте подключение.";connect("");return r;}
+                        string ip=Field(srv,"ip"),port=Field(srv,"port");
+                        if(!((ip==Net.TsMainIp && port==Net.TsMainPort.ToString()) || (ip==Net.TsProxyIp && port==Net.TsProxyPort.ToString()))) {
+                            r.Detail="Активная вкладка TS3 не подключена к известному адресу Phoenix. Выберите игровую вкладку.";connect("");return r;
+                        }
+                        string id=Field(Query(input,output,"whoami"),"cid");
+                        uint cid;if(!uint.TryParse(id,out cid)||cid==0) throw new IOException();
+                        string channel=Field(Query(input,output,"channelvariable cid="+cid+" channel_name"),"channel_name").Replace(@"\s"," ");
+                        if(channel=="")throw new IOException();
+                        if(!Farabad()){r.Status=St.Info;r.Detail="TFAR загружен, канал Phoenix: "+channel+". Активная сессия Фарабада не подтверждена.";return r;}
+                        if(channel=="RILOT"){r.Status=St.Ok;r.Detail="TFAR загружен. Игрок в канале Фарабада RILOT.";return r;}
+                        r.Detail="Фарабад ожидает RILOT, текущий канал: "+channel+". При отказе при входе проверьте пароль и права канала.";connect("RILOT");return r;
+                    }
+                }
+            } catch {r.Detail="Не удалось проверить состояние TS3. Для чтения активной вкладки включите локальный ClientQuery в TeamSpeak 3 и запустите чекер с теми же правами.";return r;}
+        }
+    }
     static class Arma
     {
         public static string FindExe()
@@ -718,11 +838,12 @@ namespace PhoenixNetCheck
         public List<CheckResult> Results { get { lock (results) return new List<CheckResult>(results); } }
         public static bool IsAdminNow() { return IsAdmin(); }
 
+        string myInitialFolder;
         public void InitZapretFolders()
         {
             var folders = Zapret.FindFolders();
             foreach (var f in folders) cbFolder.Items.Add(f);
-            if (folders.Count > 0) cbFolder.SelectedIndex = 0;
+            if (folders.Count > 0) { cbFolder.SelectedIndex = 0; myInitialFolder = Folder; }
         }
 
         public MainForm()
@@ -828,8 +949,8 @@ namespace PhoenixNetCheck
                 Log("Запуск. Администратор: " + (IsAdmin() ? "да" : "нет — проверка работает; права попросятся только при нажатии исправления"));
                 var folders = Zapret.FindFolders();
                 foreach (var f in folders) cbFolder.Items.Add(f);
-                if (folders.Count == 0) Log("Папка zapret не найдена. Положите zapret-discord-youtube рядом с программой или на Рабочий стол.");
-                else cbFolder.SelectedIndex = 0;
+                if (folders.Count == 0) Log("Подготавливаю встроенный пакет Zapret.");
+                else { cbFolder.SelectedIndex = 0; myInitialFolder = Folder; }
                 RunBg(RunChecks);
             };
         }
@@ -1054,6 +1175,7 @@ namespace PhoenixNetCheck
                          (!tsMain && tsProxy ? " → подключайтесь через прокси или включите обход VPN" : "") + ". Альтернативный адрес в клиенте: PhoenixRP"
             });
 
+            Add(VoiceCheck.Run(tsMain, tsProxy));
             // 4c. Маршрут через VPN
             var viaVpn = Net.AllTargets.Where(Net.ViaVpn).ToList();
             string vgw, vname; int vidx;
@@ -1071,6 +1193,15 @@ namespace PhoenixNetCheck
             });
 
             // 5. Zapret и исключение сервера
+            Add(ZapretUpdates.Check());
+            var folders = Zapret.FindFolders();
+            Ui(() => {
+                var old = Folder;
+                foreach (var f in folders) if (!cbFolder.Items.Contains(f)) cbFolder.Items.Add(f);
+                if (folders.Count > 0 && (old == null || old == myInitialFolder || old.StartsWith(ZapretUpdates.Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    cbFolder.SelectedItem = folders[0];
+                myInitialFolder = null;
+            });
             CheckZapret();
 
             // 6. Брандмауэр
