@@ -1,9 +1,10 @@
 # Сборка Phoenix Launcher и Phoenix NetCheck только из исходников этого репозитория (требование SignPath Foundation).
-# Запуск: вручную (Actions -> build -> Run workflow) или тегом vX.Y.Z. Результат - артефакт "phoenix-unsigned".
+# Запуск: при PR, вручную (Actions -> build -> Run workflow) или тегом vX.Y.Z. Результат - артефакт "phoenix-unsigned".
 # Релиз на GitHub выкладывается вручную из этого артефакта (после подписи, когда SignPath одобрит проект).
 name: build
 
 on:
+  pull_request:
   workflow_dispatch:
   push:
     tags: ['v*']
@@ -42,14 +43,14 @@ jobs:
       - name: Tests
         run: node --test tests/
 
-      - name: Build launcher (installer + portable)
+      - name: Build launcher installer
         run: npm run pack
 
       - name: Collect files
         shell: pwsh
         run: |
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item release/PhoenixLauncherSetup.exe, release/PhoenixLauncherSetup.exe.blockmap, release/latest.yml, release/PhoenixLauncher.exe, netcheck/PhoenixNetCheck.exe out/
+          Copy-Item release/PhoenixLauncherSetup.exe, release/PhoenixLauncherSetup.exe.blockmap, release/latest.yml, netcheck/PhoenixNetCheck.exe out/
           Get-FileHash out/*.exe -Algorithm SHA256 | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v4
