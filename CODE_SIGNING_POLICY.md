@@ -23,5 +23,5 @@ operating it specifically asks for it. What it connects to:
   api.steampowered.com, steamcommunity.com and the Phoenix TeamSpeak servers to measure connectivity.
 
 The launcher changes nothing in Windows settings, network configuration, the hosts file, the firewall or services.
-Phoenix NetCheck, a separate program, can do so only when the user presses a button and confirms it; it also
+Phoenix NetCheck includes the pinned Flowseal Zapret distribution. During diagnostics it checks GitHub Releases and stages a newer ZIP in the user application directory after verifying its SHA-256 digest. Starting a strategy or installing a service is a separate user action. For system settings, Phoenix NetCheck asks the user to confirm; it also
 asks cloudflare-dns.com (DNS over HTTPS) for the real address of the Steam download cache.
