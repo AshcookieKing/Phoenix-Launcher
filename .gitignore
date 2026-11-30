@@ -13,3 +13,5 @@ release_build/
 release_installtest
 netcheck/PhoenixNetCheck.exe
 release_*/
+
+netcheck/zapret-discord-youtube-*.zip
