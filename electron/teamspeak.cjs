@@ -35,26 +35,47 @@ function findTs3ClientUncached() {
   }) || null;
 }
 
-// { ok: true, exe } | { ok: false, error }
-function connectTeamSpeak(url) {
+// { ok: true, exe, method } | { ok: false, error: 'not_found'|'launch_failed', detail, exe? }
+function spawnDetached(exe, args) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      resolve(err || null);
+    };
+    try {
+      const child = spawn(exe, args, { cwd: path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: false });
+      child.once('error', done);
+      child.once('spawn', () => {
+        child.unref();
+        done(null);
+      });
+    } catch (e) {
+      done(e);
+    }
+  });
+}
+
+async function connectTeamSpeak(url) {
   const exe = findTs3Client();
-  if (!exe) return { ok: false, error: 'not_found' };
+  if (!exe) return { ok: false, error: 'not_found', detail: 'Клиент TeamSpeak 3 не найден в стандартных папках.' };
   // Прямой запуск клиента. Старой 3.1.x в профиле нужны права администратора - spawn тогда даёт EACCES (25.10):
   // ошибка ловится, и ссылку ts3server:// открывает Windows (ShellExecute сам спросит UAC). Без PowerShell -
   // скрытый PowerShell антивирусы (Kaspersky PDM) считают признаком вредоноса.
-  const viaShell = () => {
-    try {
-      require('electron').shell.openExternal(url).catch(() => {});
-    } catch {}
-  };
+  const spawnErr = await spawnDetached(exe, [url]);
+  if (!spawnErr) return { ok: true, exe, method: 'spawn' };
+
   try {
-    const child = spawn(exe, [url], { cwd: path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: false });
-    child.on('error', viaShell);
-    child.unref();
-  } catch {
-    viaShell();
+    await require('electron').shell.openExternal(url);
+    return { ok: true, exe, method: 'shell' };
+  } catch (shellErr) {
+    const parts = [
+      `Прямой запуск (${exe}): ${spawnErr.code || spawnErr.message || spawnErr}`,
+      `Запуск через ts3server:// (реестр): ${shellErr?.message || shellErr}`,
+    ];
+    return { ok: false, error: 'launch_failed', detail: parts.join('\n'), exe };
   }
-  return { ok: true, exe };
 }
 
 // ---- ClientQuery (плагин clientquery TS3, 127.0.0.1:25639): подключён ли клиент к серверу ----
@@ -132,13 +153,13 @@ function tsConnectedCount(timeoutMs = 3000) {
 }
 
 // TeamSpeak перед игрой: уже на сервере - сразу; иначе запустить клиент и ждать подключения (до timeoutMs).
-// onStep(message) - текст для полосы запуска. { ok, state: 'connected'|'already'|'timeout'|'no_query'|'not_found' }
+// onStep(message) - текст для полосы запуска. { ok, state: 'connected'|'already'|'timeout'|'no_query'|'not_found'|'launch_failed', detail? }
 async function ensureTeamSpeak(url, { timeoutMs = 90000, onStep = () => {} } = {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   if ((await tsConnectedCount()) > 0) return { ok: true, state: 'already' };
   onStep('Запуск TeamSpeak...');
-  const res = connectTeamSpeak(url);
-  if (!res.ok) return { ok: false, state: 'not_found' };
+  const res = await connectTeamSpeak(url);
+  if (!res.ok) return { ok: false, state: res.error === 'not_found' ? 'not_found' : 'launch_failed', detail: res.detail };
   const t0 = Date.now();
   let seenQuery = false;
   while (Date.now() - t0 < timeoutMs) {
