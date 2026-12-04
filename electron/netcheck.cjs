@@ -45,9 +45,9 @@ function ts3Alive(ip, port, timeoutMs = 2500) {
     const sock = dgram.createSocket('udp4');
     const ts = Buffer.alloc(4); ts.writeUInt32BE(Math.floor(Date.now() / 1000));
     const pkt = Buffer.concat([Buffer.from('TS3INIT1'), Buffer.from([0x00, 0x65, 0x88, 0x06, 0x3b, 0xec, 0xe9, 0x00]), ts,
-      Buffer.from([1, 2, 3, 4]), Buffer.alloc(8)]);
+    Buffer.from([1, 2, 3, 4]), Buffer.alloc(8)]);
     const t0 = Date.now();
-    const finish = (v) => { clearTimeout(timer); try { sock.close(); } catch {} resolve(v); };
+    const finish = (v) => { clearTimeout(timer); try { sock.close(); } catch { } resolve(v); };
     const timer = setTimeout(() => finish(null), timeoutMs);
     sock.on('message', (m) => finish(m.slice(0, 8).toString() === 'TS3INIT1' ? Date.now() - t0 : null));
     sock.on('error', () => finish(null));
@@ -68,12 +68,12 @@ function readHosts() {
 
 function winwsRunning() {
   return new Promise((resolve) => {
-    const r = trySpawn('tasklist', ['/FI', 'IMAGENAME eq winws.exe', '/NH'], { windowsHide: true });
+    const r = trySpawn('tasklist', ['/NH', '/FO', 'CSV'], { windowsHide: true });
     if (!r.child) return resolve(false);
     let out = '';
     r.child.stdout.on('data', (d) => { out += d; });
     r.child.once('error', () => resolve(false));
-    r.child.once('exit', () => resolve(/winws\.exe/i.test(out)));
+    r.child.once('exit', () => resolve(/"winws2?\.exe"/i.test(out)));
   });
 }
 
@@ -86,9 +86,11 @@ function zapretFolders() {
     try {
       for (const d of fs.readdirSync(r)) {
         const full = path.join(r, d);
-        if (/zapret/i.test(d) && fs.existsSync(path.join(full, 'bin', 'winws.exe'))) found.push(full);
+        if (/zapret/i.test(d) && (fs.existsSync(path.join(full, 'bin', 'winws2.exe')) || fs.existsSync(path.join(full, 'bin', 'winws.exe')))) {
+          found.push(full);
+        }
       }
-    } catch {}
+    } catch { }
   }
   return found;
 }
@@ -113,31 +115,43 @@ async function runChecks({ resolveProxy } = {}) {
   const inet = inet1 ?? inet2;
   add({ id: 'inet', name: 'Интернет', status: inet != null ? 'ok' : 'fail', detail: inet != null ? `есть, ${inet} мс` : 'нет связи с 1.1.1.1 и 8.8.8.8' });
   const dnsOk = typeof dnsRes === 'string';
-  add({ id: 'dns', name: 'DNS', status: dnsOk ? 'ok' : 'fail', detail: dnsOk ? `discord.com → ${dnsRes}` : `не работает (${dnsRes.err})`,
-    hint: dnsOk ? null : 'смените DNS на 1.1.1.1 или 8.8.8.8 в настройках сети' });
+  add({
+    id: 'dns', name: 'DNS', status: dnsOk ? 'ok' : 'fail', detail: dnsOk ? `discord.com → ${dnsRes}` : `не работает (${dnsRes.err})`,
+    hint: dnsOk ? null : 'смените DNS на 1.1.1.1 или 8.8.8.8 в настройках сети'
+  });
 
   const okP = pings.filter((p) => p != null);
-  add({ id: 'ping', name: 'Задержка до сервера', status: okP.length ? (okP.length < pings.length ? 'warn' : 'ok') : 'fail',
+  add({
+    id: 'ping', name: 'Задержка до сервера', status: okP.length ? (okP.length < pings.length ? 'warn' : 'ok') : 'fail',
     detail: okP.length
       ? `ср. ${Math.round(okP.reduce((a, b) => a + b, 0) / okP.length)} мс, макс ${Math.max(...okP)} мс, потери ${Math.round(100 * (pings.length - okP.length) / pings.length)}%`
-      : 'сервер не отвечает' });
+      : 'сервер не отвечает'
+  });
 
   SERVERS.forEach(([id, name, qp], i) => {
     const q = a2s[i];
     const on = q.status === 'online';
-    add({ id: `a2s_${id}`, name: `${name} (UDP ${qp})`, status: on ? 'ok' : 'warn',
-      detail: on ? `онлайн, игроков ${q.players}/${q.maxPlayers ?? '?'}, ответ ${q.ping} мс` : 'не отвечает (сервер выключен, или UDP режет VPN/zapret/брандмауэр)' });
+    add({
+      id: `a2s_${id}`, name: `${name} (UDP ${qp})`, status: on ? 'ok' : 'warn',
+      detail: on ? `онлайн, игроков ${q.players}/${q.maxPlayers ?? '?'}, ответ ${q.ping} мс` : 'не отвечает (сервер выключен, или UDP режет VPN/zapret/брандмауэр)'
+    });
   });
 
-  add({ id: 'ts', name: 'TeamSpeak 3', status: tsRes.some((t) => t != null) ? 'ok' : 'warn',
-    detail: TS.map(([n, ip, port], i) => `${n} ${ip}:${port} — ${tsRes[i] != null ? `OK ${tsRes[i]} мс` : 'нет ответа'}`).join('; ') });
+  add({
+    id: 'ts', name: 'TeamSpeak 3', status: tsRes.some((t) => t != null) ? 'ok' : 'warn',
+    detail: TS.map(([n, ip, port], i) => `${n} ${ip}:${port} — ${tsRes[i] != null ? `OK ${tsRes[i]} мс` : 'нет ответа'}`).join('; ')
+  });
 
-  add({ id: 'roleapi', name: `Сервер входа Phoenix (TCP ${ROLE_API_PORT})`, status: roleMs != null ? 'ok' : 'warn',
-    detail: roleMs != null ? `доступен, ${roleMs} мс` : 'недоступен — вход через Discord в лаунчере не сработает; вход в игре по SteamID работает' });
+  add({
+    id: 'roleapi', name: `Сервер входа Phoenix (TCP ${ROLE_API_PORT})`, status: roleMs != null ? 'ok' : 'warn',
+    detail: roleMs != null ? `доступен, ${roleMs} мс` : 'недоступен — вход через Discord в лаунчере не сработает; вход в игре по SteamID работает'
+  });
 
   const steamOk = /^\d/.test(steamApi) && /^\d/.test(steamCom);
-  add({ id: 'steam_web', name: 'Steam (API и Workshop)', status: steamOk ? 'ok' : 'warn',
-    detail: `api.steampowered.com: ${steamApi}, steamcommunity.com: ${steamCom}`, hint: steamOk ? null : 'Workshop может не обновлять моды' });
+  add({
+    id: 'steam_web', name: 'Steam (API и Workshop)', status: steamOk ? 'ok' : 'warn',
+    detail: `api.steampowered.com: ${steamApi}, steamcommunity.com: ${steamCom}`, hint: steamOk ? null : 'Workshop может не обновлять моды'
+  });
 
   const dcOk = /^\d/.test(dc1) && /^\d/.test(dc2);
   add({ id: 'discord', name: 'Discord', status: dcOk ? 'ok' : 'warn', detail: `discord.com: ${dc1}, cdn: ${dc2}` });
@@ -145,22 +159,28 @@ async function runChecks({ resolveProxy } = {}) {
   const hosts = readHosts();
   if (hosts) {
     const bad = hosts.filter((l) => l.includes(PHX_HOST) || /steampowered|steamcontent|steamcommunity/i.test(l));
-    add({ id: 'hosts', name: 'Файл hosts', status: bad.length ? 'warn' : 'ok',
+    add({
+      id: 'hosts', name: 'Файл hosts', status: bad.length ? 'warn' : 'ok',
       detail: bad.length ? `строки про Steam/сервер: ${bad.join(' | ')}` : 'Steam и сервер не переопределены',
-      hint: bad.length ? 'если моды не качаются, проверьте эти строки вручную' : null });
+      hint: bad.length ? 'если моды не качаются, проверьте эти строки вручную' : null
+    });
   }
 
   const privLan = lan.find((a) => isPrivate(a.address));
-  add({ id: 'lancache', name: 'Кэш загрузок Steam', status: privLan ? 'warn' : 'ok',
+  add({
+    id: 'lancache', name: 'Кэш загрузок Steam', status: privLan ? 'warn' : 'ok',
     detail: privLan ? `DNS провайдера отправляет загрузки Steam в свой кэш ${privLan.address} — моды могут качаться медленно или битыми` : 'обычные серверы Valve',
-    hint: privLan ? 'помогает смена DNS на 1.1.1.1' : null });
+    hint: privLan ? 'помогает смена DNS на 1.1.1.1' : null
+  });
 
   const vpn = Object.keys(os.networkInterfaces()).filter((n) => VPN_RE.test(n));
   let proxy = null;
-  try { const p = resolveProxy ? await resolveProxy('https://discord.com') : 'DIRECT'; if (p && p !== 'DIRECT') proxy = p; } catch {}
-  add({ id: 'proxy', name: 'Прокси / VPN', status: vpn.length || proxy ? 'warn' : 'ok',
+  try { const p = resolveProxy ? await resolveProxy('https://discord.com') : 'DIRECT'; if (p && p !== 'DIRECT') proxy = p; } catch { }
+  add({
+    id: 'proxy', name: 'Прокси / VPN', status: vpn.length || proxy ? 'warn' : 'ok',
     detail: [vpn.length ? `VPN/виртуальные адаптеры: ${vpn.join(', ')}` : null, proxy ? `системный прокси: ${proxy}` : null].filter(Boolean).join('; ') || 'нет',
-    hint: vpn.length || proxy ? 'если не заходит на сервер, выключите VPN/прокси' : null });
+    hint: vpn.length || proxy ? 'если не заходит на сервер, выключите VPN/прокси' : null
+  });
 
   if (winws) {
     const folders = zapretFolders();
@@ -168,9 +188,11 @@ async function runChecks({ resolveProxy } = {}) {
       try { return fs.readFileSync(path.join(f, 'lists', 'ipset-exclude-user.txt'), 'utf8').includes(PHX_HOST); } catch { return false; }
     });
     const miss = folders.length > 0 && excluded.length === 0;
-    add({ id: 'zapret', name: 'Zapret', status: miss ? 'warn' : 'ok',
+    add({
+      id: 'zapret', name: 'Zapret', status: miss ? 'warn' : 'ok',
       detail: excluded.length ? 'работает, сервер Phoenix в исключениях' : miss ? 'работает, сервер Phoenix НЕ в исключениях' : 'работает',
-      hint: miss ? `добавьте строку ${PHX_HOST}/32 в lists\\ipset-exclude-user.txt папки zapret и перезапустите zapret` : null });
+      hint: miss ? `добавьте строку ${PHX_HOST}/32 в lists\\ipset-exclude-user.txt папки zapret и перезапустите zapret` : null
+    });
   } else {
     add({ id: 'zapret', name: 'Zapret', status: 'info', detail: 'не запущен' });
   }
@@ -186,8 +208,10 @@ function createNetCheck({ onUpdate, resolveProxy }) {
     if (running) return running;
     publish({ state: 'checking', error: null });
     running = runChecks({ resolveProxy })
-      .then((results) => publish({ state: 'done', at: Date.now(), results,
-        problems: results.filter((r) => r.status === 'fail' || r.status === 'warn').length }))
+      .then((results) => publish({
+        state: 'done', at: Date.now(), results,
+        problems: results.filter((r) => r.status === 'fail' || r.status === 'warn').length
+      }))
       .catch((e) => publish({ state: 'error', error: e.message, at: Date.now() }))
       .finally(() => { running = null; });
     return running;
