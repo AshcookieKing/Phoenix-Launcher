@@ -14,13 +14,15 @@ namespace PhoenixNetCheck
     {
         const string Repo = "Flowseal/zapret-discord-youtube";
         const string Prefix = "zapret-discord-youtube-";
-        const string Bundled = "1.10.4";
-        const string BundledHash = "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34";
+        const string Bundled = "2.0.0";
+        const string BundledHash = "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70";
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoenixNetCheck", "Zapret");
         static readonly Regex Stable = new Regex(@"^\d+\.\d+\.\d+$");
 
         static bool Ready(string path) {
-            return File.Exists(Path.Combine(path, "general.bat")) && File.Exists(Path.Combine(path, @"bin\winws.exe")) && Directory.Exists(Path.Combine(path, "lists"));
+            return File.Exists(Path.Combine(path, "general.bat"))
+                && (File.Exists(Path.Combine(path, @"bin\winws2.exe")) || File.Exists(Path.Combine(path, @"bin\winws.exe")))
+                && Directory.Exists(Path.Combine(path, "lists"));
         }
 
         static string Latest() {
