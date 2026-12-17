@@ -457,9 +457,18 @@ namespace PhoenixNetCheck
             return m.Success && Version.TryParse(m.Value, out v) ? v : new Version(0, 0);
         }
 
+        public static string FindExe(string d)
+        {
+            if (string.IsNullOrEmpty(d)) return null;
+            var p2 = Path.Combine(d, @"bin\winws2.exe");
+            if (File.Exists(p2)) return p2;
+            var p1 = Path.Combine(d, @"bin\winws.exe");
+            return File.Exists(p1) ? p1 : null;
+        }
+
         static bool IsZapret(string d)
         {
-            return File.Exists(Path.Combine(d, @"bin\winws.exe")) && Directory.GetFiles(d, "general*.bat").Length > 0;
+            return FindExe(d) != null && Directory.GetFiles(d, "general*.bat").Length > 0;
         }
 
         public static List<string> Strategies(string folder)
@@ -472,7 +481,43 @@ namespace PhoenixNetCheck
             catch { return new List<string>(); }
         }
 
-        // Достаём из .bat строку запуска winws.exe и подставляем переменные.
+        static void YoutubeWsVars(string folder, string lua, out string options, out string profile)
+        {
+            options = ""; profile = "";
+            string mode = "ws-disorder";
+            var flag = Path.Combine(folder, @"utils\youtube_ws.enabled");
+            if (File.Exists(flag))
+            {
+                foreach (var raw in File.ReadAllLines(flag, Encoding.UTF8))
+                {
+                    var t = raw.Trim();
+                    if (t.StartsWith("mode=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mode = t.Substring(5).Trim().ToLowerInvariant();
+                        break;
+                    }
+                }
+            }
+            if (mode == "disabled") return;
+            string actions, extra = "";
+            if (mode == "ws-fake")
+            {
+                actions = "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero";
+                extra = " --blob=gz:0x00000000";
+            }
+            else if (mode == "ws-disorder2")
+            {
+                actions = "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero";
+            }
+            else
+            {
+                actions = "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero";
+            }
+            options = "--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"" + lua + "wssize-compensate.lua\" --lua-init=@\"" + lua + "wssize-retry.lua\"" + extra;
+            profile = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello " + actions + " --new";
+        }
+
+        // Достаём из .bat строку запуска winws.exe / winws2.exe и подставляем переменные.
         public static string BuildArgs(string folder, string strategy, bool gameFilter)
         {
             var lines = File.ReadAllLines(Path.Combine(folder, strategy + ".bat"), Encoding.UTF8);
@@ -483,23 +528,30 @@ namespace PhoenixNetCheck
                 string l = raw.TrimEnd();
                 if (!on)
                 {
-                    int k = l.IndexOf("winws.exe\"", StringComparison.OrdinalIgnoreCase);
+                    int k = l.IndexOf("winws2.exe\"", StringComparison.OrdinalIgnoreCase);
+                    int len = "winws2.exe\"".Length;
+                    if (k < 0) { k = l.IndexOf("winws.exe\"", StringComparison.OrdinalIgnoreCase); len = "winws.exe\"".Length; }
                     if (k < 0) continue;
                     on = true;
-                    l = l.Substring(k + "winws.exe\"".Length);
+                    l = l.Substring(k + len);
                 }
+                else if (string.IsNullOrWhiteSpace(l)) continue;
                 bool cont = l.EndsWith("^");
                 if (cont) l = l.Substring(0, l.Length - 1);
                 sb.Append(' ').Append(l.Trim());
                 if (!cont) break;
             }
-            if (!on) throw new Exception("в " + strategy + ".bat не найден запуск winws.exe");
+            if (!on) throw new Exception("в " + strategy + ".bat не найден запуск winws.exe / winws2.exe");
             string bin = Path.Combine(folder, "bin") + "\\";
             string lists = Path.Combine(folder, "lists") + "\\";
+            string lua = Path.Combine(folder, "lua") + "\\";
             string gf = gameFilter ? "1024-65535" : "12";
+            string ytOpt, ytProf;
+            YoutubeWsVars(folder, lua, out ytOpt, out ytProf);
             string a = sb.ToString()
-                .Replace("%BIN%", bin).Replace("%LISTS%", lists).Replace("%~dp0", folder + "\\")
-                .Replace("%GameFilterTCP%", gf).Replace("%GameFilterUDP%", gf).Replace("%GameFilter%", gf);
+                .Replace("%BIN%", bin).Replace("%LISTS%", lists).Replace("%LUA%", lua).Replace("%~dp0", folder + "\\")
+                .Replace("%GameFilterTCP%", gf).Replace("%GameFilterUDP%", gf).Replace("%GameFilter%", gf)
+                .Replace("%YoutubeWSOptions%", ytOpt).Replace("%YoutubeWSProfile%", ytProf);
             return a.Trim();
         }
 
@@ -534,7 +586,10 @@ namespace PhoenixNetCheck
             return "OTHER";
         }
 
-        public static Process[] WinwsProcs() { return Process.GetProcessesByName("winws"); }
+        public static Process[] WinwsProcs()
+        {
+            return Process.GetProcessesByName("winws2").Concat(Process.GetProcessesByName("winws")).ToArray();
+        }
 
         public static bool IsExcluded(string folder)
         {
@@ -562,9 +617,11 @@ namespace PhoenixNetCheck
 
         public static void StartManual(string folder, string strategy, bool gameFilter, Action<string> log)
         {
+            string exe = FindExe(folder);
+            if (exe == null) throw new Exception("в папке не найден bin\\winws2.exe или bin\\winws.exe");
             StopAll(log);
             string args = BuildArgs(folder, strategy, gameFilter);
-            var psi = new ProcessStartInfo(Path.Combine(folder, @"bin\winws.exe"), args)
+            var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 WorkingDirectory = Path.Combine(folder, "bin"),
@@ -572,12 +629,14 @@ namespace PhoenixNetCheck
             };
             Process.Start(psi);
             Thread.Sleep(1500);
-            if (WinwsProcs().Length == 0) throw new Exception("winws.exe сразу завершился — стратегия не стартовала");
+            if (WinwsProcs().Length == 0) throw new Exception(Path.GetFileName(exe) + " сразу завершился — стратегия не стартовала");
             log("Zapret запущен: " + strategy + (gameFilter ? " (+игровой фильтр)" : ""));
         }
 
         public static void InstallService(string folder, string strategy, bool gameFilter, Action<string> log)
         {
+            string exe = FindExe(folder);
+            if (exe == null) throw new Exception("в папке не найден bin\\winws2.exe или bin\\winws.exe");
             string args = BuildArgs(folder, strategy, gameFilter);
             StopAll(log);
             if (ServiceState() != null)
@@ -586,7 +645,6 @@ namespace PhoenixNetCheck
                 Net.Run("sc.exe", "delete zapret");
                 Thread.Sleep(1500);
             }
-            string exe = Path.Combine(folder, @"bin\winws.exe");
             log(Net.Run("sc.exe", "create zapret binPath= \"" + exe + "\" DisplayName= zapret start= auto"));
             using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret", true))
             {
