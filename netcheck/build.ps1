@@ -24,7 +24,7 @@ $commonArgs = @('-nologo', '-nostdlib', '-noconfig', '-target:winexe', '-optimiz
   "-out:$out", "-win32manifest:$root\src\app.manifest") + $refs + @(
   "-resource:$archive,Phoenix.Zapret.zip",
   "-resource:$root\src\Zapret-LICENSE.txt,Phoenix.Zapret.License",
-  "$root\src\NetCheck.cs", "$root\src\ZapretUpdates.cs")
+  "$root\src\AssemblyInfo.cs", "$root\src\NetCheck.cs", "$root\src\ZapretUpdates.cs")
 if ($csc -and (Test-Path -LiteralPath $csc)) {
     & dotnet $csc -langversion:7.3 @commonArgs
 } else {
