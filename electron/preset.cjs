@@ -33,4 +33,11 @@ function resolvePresetPath(appPaths) {
   return candidates[0];
 }
 
-module.exports = { parsePresetHtml, loadPreset, resolvePresetPath };
+// A truncated A2S_RULES response must not bring back Farabad's old loadout.
+function usableServerMods(id, value, release, ttl, now = Date.now()) {
+  if (!value?.complete || !Array.isArray(value.mods) || !value.mods.length) return false;
+  if (id !== 'farabad') return true;
+  return value.release === release && Number.isFinite(value.at) && value.at <= now && now - value.at < ttl;
+}
+
+module.exports = { parsePresetHtml, loadPreset, resolvePresetPath, usableServerMods };
