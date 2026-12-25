@@ -40,6 +40,8 @@ function usableServerMods(id, value, release, ttl, now = Date.now(), expected = 
   if (expected.length) {
     const ids = new Set(value.mods.map(m => m?.workshopId));
     if (ids.size !== value.mods.length || expected.some(m => !ids.has(m.workshopId))) return false;
+    // Farabad's old server list included standalone copies of two now-bundled PBOs.
+    if (ids.has('3821631465') && (ids.has('2806487814') || ids.has('3856652292'))) return false;
   }
   return value.release === release && Number.isFinite(value.at) && value.at <= now && now - value.at < ttl;
 }
