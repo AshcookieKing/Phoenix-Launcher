@@ -34,9 +34,13 @@ function resolvePresetPath(appPaths) {
 }
 
 // A truncated A2S_RULES response must not bring back Farabad's old loadout.
-function usableServerMods(id, value, release, ttl, now = Date.now()) {
+function usableServerMods(id, value, release, ttl, now = Date.now(), expected = []) {
   if (!value?.complete || !Array.isArray(value.mods) || !value.mods.length) return false;
   if (id !== 'farabad') return true;
+  if (expected.length) {
+    const ids = new Set(value.mods.map(m => m?.workshopId));
+    if (ids.size !== value.mods.length || expected.some(m => !ids.has(m.workshopId))) return false;
+  }
   return value.release === release && Number.isFinite(value.at) && value.at <= now && now - value.at < ttl;
 }
 

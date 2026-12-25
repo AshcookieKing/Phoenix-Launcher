@@ -205,7 +205,7 @@ function getModList(serverId = 'farabad') {
   if (store.get('presetPath')) return { source: 'preset-custom', mods: cachedMods };
   const live = serverMods[serverId];
   // Кэш старых версий мог содержать только начало списка сервера.
-  if (!usableServerMods(serverId, live, app.getVersion(), MODS_REFRESH_MS)) return { source: 'preset', mods: cachedMods };
+  if (!usableServerMods(serverId, live, app.getVersion(), MODS_REFRESH_MS, Date.now(), cachedMods)) return { source: 'preset', mods: cachedMods };
   const names = new Map(cachedMods.map((m) => [m.workshopId, m.name]));
   return {
     source: 'server',

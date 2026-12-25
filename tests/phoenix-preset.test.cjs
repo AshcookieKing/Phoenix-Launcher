@@ -18,3 +18,12 @@ test('Farabad uses only current, recent and complete responses', () => {
   for (const bad of [{release:'1.4.7'}, {release:undefined}, {mods:[]}, {at:900}, {at:1100}, {complete:false}]) assert.equal(usable(bad), false);
   assert.ok(usableServerMods('kamino', {...cached, release:undefined}, version, 100, 1000));
 });
+
+test('Farabad rejects a fresh response that silently dropped Workshop entries', () => {
+  const mods = loadPreset(path.join(__dirname, '../preset/phoenix_preset.html'));
+  const check = rows => usableServerMods('farabad', { complete:true, at:950, mods:rows, release:version }, version, 100, 1000, mods);
+  assert.ok(check([...mods].reverse()));
+  assert.equal(check(mods.slice(0, 35)), false);
+  assert.equal(check([...mods.slice(0, -1),mods[0]]), false);
+  assert.equal(check([...mods.slice(0, -1),{workshopId:'730310357'}]), false);
+});
