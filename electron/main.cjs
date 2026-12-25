@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, Notification, dialog } = require('el
 const path = require('path');
 const fs = require('fs');
 const Store = require('electron-store');
-const { loadPreset, resolvePresetPath } = require('./preset.cjs');
+const { loadPreset, resolvePresetPath, usableServerMods } = require('./preset.cjs');
 const { derivePathsFromArmaExe, validateGamePaths, detectGamePaths } = require('./paths.cjs');
 const arma = require('./arma.cjs');
 const { prepareAndLaunch, syncWorkshop } = require('./launch.cjs');
@@ -188,7 +188,7 @@ function getConfig() {
 function getPresetPath() {
   const custom = store.get('presetPath');
   if (custom && fs.existsSync(custom)) return custom;
-  return resolvePresetPath({ cwd: process.cwd(), resources: process.resourcesPath, dirname: __dirname });
+  return resolvePresetPath({ cwd: app.isPackaged ? process.resourcesPath : process.cwd(), resources: process.resourcesPath, dirname: __dirname });
 }
 
 function loadModsList() {
@@ -205,7 +205,7 @@ function getModList(serverId = 'farabad') {
   if (store.get('presetPath')) return { source: 'preset-custom', mods: cachedMods };
   const live = serverMods[serverId];
   // Кэш старых версий мог содержать только начало списка сервера.
-  if (!live?.complete || !live.mods?.length) return { source: 'preset', mods: cachedMods };
+  if (!usableServerMods(serverId, live, app.getVersion(), MODS_REFRESH_MS, Date.now(), cachedMods)) return { source: 'preset', mods: cachedMods };
   const names = new Map(cachedMods.map((m) => [m.workshopId, m.name]));
   return {
     source: 'server',
@@ -222,12 +222,15 @@ async function refreshServerMods(force = false) {
   await Promise.all(
     SERVERS.map(async (s) => {
       const cached = serverMods[s.id];
-      if (!force && cached?.complete && Date.now() - cached.at < MODS_REFRESH_MS) return;
+      if (!force && usableServerMods(s.id, cached, app.getVersion(), MODS_REFRESH_MS) && Date.now() - cached.at < MODS_REFRESH_MS) return;
       if (serversState[s.id] && serversState[s.id].status !== 'online') return;
       try {
         const mods = await queryServerMods(s.host, s.queryPort);
-        if (mods.length) serverMods[s.id] = { at: Date.now(), mods, complete: true };
-      } catch {}
+        if (mods.length) serverMods[s.id] = { at: Date.now(), mods, complete: true, release: app.getVersion() };
+        else if (s.id === 'farabad') delete serverMods[s.id];
+      } catch {
+        if (s.id === 'farabad') delete serverMods[s.id];
+      }
     })
   );
   store.set('serverMods', serverMods);

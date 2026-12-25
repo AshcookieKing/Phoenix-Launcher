@@ -5,5 +5,5 @@ using System.Reflection;
 [assembly: AssemblyCompany("Phoenix RP")]
 [assembly: AssemblyProduct("Phoenix Launcher")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Phoenix RP")]
-[assembly: AssemblyVersion("1.4.8")]
-[assembly: AssemblyFileVersion("1.4.8")]
+[assembly: AssemblyVersion("1.4.10.0")]
+[assembly: AssemblyFileVersion("1.4.10.0")]
